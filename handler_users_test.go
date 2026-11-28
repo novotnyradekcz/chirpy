@@ -173,6 +173,11 @@ func (c *userTestConn) QueryContext(ctx context.Context, query string, args []dr
 	return c.query(ctx, query, args)
 }
 
+func (c *userTestConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	_, err := c.query(ctx, query, args)
+	return driver.RowsAffected(1), err
+}
+
 type userTestRows struct {
 	values  []driver.Value
 	columns []string
