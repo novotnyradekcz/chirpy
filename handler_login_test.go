@@ -31,8 +31,26 @@ func TestHandlerLogin(t *testing.T) {
 
 	t.Run("valid credentials", func(t *testing.T) {
 		calls := 0
+		persistedRefreshToken := ""
 		cfg := apiConfig{jwtSecret: "test-secret", dbQueries: newUserTestQueries(t, func(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 			calls++
+			if strings.Contains(strings.ToLower(query), "insert into refresh_tokens") {
+				if len(args) != 3 {
+					t.Fatalf("refresh-token insert arguments = %v, want token, user ID, and expiration", args)
+				}
+				persistedRefreshToken, _ = args[0].Value.(string)
+				if args[1].Value != userID.String() {
+					t.Errorf("refresh-token user ID = %v, want %v", args[1].Value, userID)
+				}
+				expiresAt, ok := args[2].Value.(time.Time)
+				if !ok || time.Until(expiresAt) < 59*24*time.Hour || time.Until(expiresAt) > 60*24*time.Hour {
+					t.Errorf("refresh-token expiration = %v, want about 60 days from now", args[2].Value)
+				}
+				return &userTestRows{
+					values:  []driver.Value{persistedRefreshToken, createdAt, updatedAt, userID.String(), expiresAt, nil},
+					columns: []string{"token", "created_at", "updated_at", "user_id", "expires_at", "revoked_at"},
+				}, nil
+			}
 			if !strings.Contains(strings.ToLower(query), "where email = $1") {
 				t.Errorf("expected lookup by email, got query %q", query)
 			}
@@ -46,18 +64,19 @@ func TestHandlerLogin(t *testing.T) {
 
 		cfg.handlerLogin(rec, req)
 
-		if calls != 1 {
-			t.Errorf("database query calls = %d, want 1", calls)
+		if calls != 2 {
+			t.Errorf("database query calls = %d, want 2", calls)
 		}
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d; response = %s", rec.Code, http.StatusOK, rec.Body.String())
 		}
 		var got struct {
-			ID        uuid.UUID `json:"id"`
-			CreatedAt time.Time `json:"created_at"`
-			UpdatedAt time.Time `json:"updated_at"`
-			Email     string    `json:"email"`
-			Token     string    `json:"token"`
+			ID           uuid.UUID `json:"id"`
+			CreatedAt    time.Time `json:"created_at"`
+			UpdatedAt    time.Time `json:"updated_at"`
+			Email        string    `json:"email"`
+			Token        string    `json:"token"`
+			RefreshToken string    `json:"refresh_token"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatalf("decode login response: %v", err)
@@ -67,6 +86,18 @@ func TestHandlerLogin(t *testing.T) {
 		}
 		if got.Token == "" {
 			t.Fatal("login response token is empty")
+		}
+		if got.RefreshToken == "" || got.RefreshToken != persistedRefreshToken {
+			t.Errorf("login response refresh token = %q, persisted token = %q", got.RefreshToken, persistedRefreshToken)
+		}
+		claims := &jwt.RegisteredClaims{}
+		if _, err := jwt.ParseWithClaims(got.Token, claims, func(*jwt.Token) (any, error) {
+			return []byte(cfg.jwtSecret), nil
+		}); err != nil {
+			t.Fatalf("parse login access token: %v", err)
+		}
+		if gotExpiry := claims.ExpiresAt.Sub(claims.IssuedAt.Time); gotExpiry != time.Hour {
+			t.Errorf("access-token lifetime = %v, want %v", gotExpiry, time.Hour)
 		}
 		if tokenUserID, err := auth.ValidateJWT(got.Token, cfg.jwtSecret); err != nil || tokenUserID != userID {
 			t.Errorf("login response token user ID = %v, error = %v; want %v", tokenUserID, err, userID)
@@ -97,60 +128,6 @@ func TestHandlerLogin(t *testing.T) {
 			cfg.handlerLogin(rec, req)
 
 			assertUserTestJSON(t, rec, http.StatusUnauthorized, map[string]any{"error": "Incorrect email or password"})
-		})
-	}
-}
-
-func TestHandlerLoginExpiration(t *testing.T) {
-	const (
-		email    = "user@example.com"
-		password = "test password"
-		secret   = "test-secret"
-	)
-	userID := uuid.MustParse("d6b2797e-b0ee-45e6-985f-1c9a57aba969")
-	hashedPassword, err := auth.HashPassword(password)
-	if err != nil {
-		t.Fatalf("HashPassword() error = %v", err)
-	}
-
-	tests := []struct {
-		name       string
-		body       string
-		wantExpiry time.Duration
-	}{
-		{name: "default expiration", body: `{"email":"user@example.com","password":"test password"}`, wantExpiry: time.Hour},
-		{name: "specified expiration", body: `{"email":"user@example.com","password":"test password","expires_in_seconds":2}`, wantExpiry: 2 * time.Second},
-		{name: "expiration capped at one hour", body: `{"email":"user@example.com","password":"test password","expires_in_seconds":7200}`, wantExpiry: time.Hour},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := apiConfig{jwtSecret: secret, dbQueries: newUserTestQueries(t, func(_ context.Context, _ string, _ []driver.NamedValue) (driver.Rows, error) {
-				return &userTestRows{values: []driver.Value{userID.String(), time.Now(), time.Now(), email, hashedPassword}}, nil
-			})}
-			req := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(tt.body))
-			rec := httptest.NewRecorder()
-
-			cfg.handlerLogin(rec, req)
-
-			if rec.Code != http.StatusOK {
-				t.Fatalf("status = %d, want %d; response = %s", rec.Code, http.StatusOK, rec.Body.String())
-			}
-			var response struct {
-				Token string `json:"token"`
-			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
-				t.Fatalf("decode login response: %v", err)
-			}
-			claims := &jwt.RegisteredClaims{}
-			if _, err := jwt.ParseWithClaims(response.Token, claims, func(*jwt.Token) (any, error) {
-				return []byte(secret), nil
-			}); err != nil {
-				t.Fatalf("parse login token: %v", err)
-			}
-			if got := claims.ExpiresAt.Sub(claims.IssuedAt.Time); got != tt.wantExpiry {
-				t.Errorf("token lifetime = %v, want %v", got, tt.wantExpiry)
-			}
 		})
 	}
 }

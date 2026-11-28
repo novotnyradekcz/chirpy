@@ -1,12 +1,27 @@
 package auth
 
 import (
+	"encoding/hex"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+func TestMakeRefreshToken(t *testing.T) {
+	token := MakeRefreshToken()
+	decoded, err := hex.DecodeString(token)
+	if err != nil {
+		t.Fatalf("MakeRefreshToken() returned invalid hex: %v", err)
+	}
+	if len(decoded) != 32 {
+		t.Errorf("decoded token length = %d, want 32 bytes", len(decoded))
+	}
+	if got := len(token); got != 64 {
+		t.Errorf("token string length = %d, want 64 characters", got)
+	}
+}
 
 func TestGetBearerToken(t *testing.T) {
 	tests := []struct {

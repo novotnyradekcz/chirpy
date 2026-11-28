@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"strings"
@@ -9,6 +11,14 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
+
+func MakeRefreshToken() string {
+	randomBytes := make([]byte, 32)
+	if _, err := rand.Read(randomBytes); err != nil {
+		panic(fmt.Errorf("generate refresh token: %w", err))
+	}
+	return hex.EncodeToString(randomBytes)
+}
 
 func GetBearerToken(headers http.Header) (string, error) {
 	authorization := headers.Get("Authorization")

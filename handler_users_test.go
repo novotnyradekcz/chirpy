@@ -174,10 +174,14 @@ func (c *userTestConn) QueryContext(ctx context.Context, query string, args []dr
 }
 
 type userTestRows struct {
-	values []driver.Value
+	values  []driver.Value
+	columns []string
 }
 
-func (*userTestRows) Columns() []string {
+func (r *userTestRows) Columns() []string {
+	if r.columns != nil {
+		return r.columns
+	}
 	return []string{"id", "created_at", "updated_at", "email", "hashed_password"}
 }
 
