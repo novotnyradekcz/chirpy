@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/novotnyradekcz/chirpy/internal/auth"
 	"github.com/novotnyradekcz/chirpy/internal/database"
 )
 
@@ -76,11 +77,12 @@ func TestHandlerChirpsCreate(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/api/chirps", strings.NewReader(chirpTestPayload(t, tt.body, userID)))
+			req := httptest.NewRequest(http.MethodPost, "/api/chirps", strings.NewReader(chirpTestPayload(t, tt.body)))
+			setChirpTestBearerToken(t, req, userID)
 			type contextKey struct{}
 			req = req.WithContext(context.WithValue(req.Context(), contextKey{}, "request context"))
 			calls := 0
-			cfg := apiConfig{dbQueries: newChirpTestQueries(t, func(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+			cfg := apiConfig{jwtSecret: "test-secret", dbQueries: newChirpTestQueries(t, func(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 				calls++
 				if ctx != req.Context() {
 					t.Error("database query did not receive the request context")
@@ -302,28 +304,18 @@ func TestHandlerChirpsRejectsInvalidInputWithoutDatabase(t *testing.T) {
 			want:    "Invalid request body",
 		},
 		{
-			name:    "invalid UUID",
-			payload: `{"body":"hello","user_id":"not-a-uuid"}`,
-			want:    "Invalid request body",
-		},
-		{
-			name:    "invalid UUID type",
-			payload: `{"body":"hello","user_id":123}`,
-			want:    "Invalid request body",
-		},
-		{
 			name:    "body one byte over limit",
-			payload: chirpTestPayload(t, strings.Repeat("a", 141), userID),
+			payload: chirpTestPayload(t, strings.Repeat("a", 141)),
 			want:    "Chirp is too long",
 		},
 		{
 			name:    "limit counts bytes not runes",
-			payload: chirpTestPayload(t, strings.Repeat("é", 71), userID),
+			payload: chirpTestPayload(t, strings.Repeat("é", 71)),
 			want:    "Chirp is too long",
 		},
 		{
 			name:    "rejects long body before cleaning",
-			payload: chirpTestPayload(t, strings.Repeat("kerfuffle ", 15), userID),
+			payload: chirpTestPayload(t, strings.Repeat("kerfuffle ", 15)),
 			want:    "Chirp is too long",
 		},
 	}
@@ -331,8 +323,9 @@ func TestHandlerChirpsRejectsInvalidInputWithoutDatabase(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/api/chirps", strings.NewReader(tt.payload))
+			setChirpTestBearerToken(t, req, userID)
 			rec := httptest.NewRecorder()
-			cfg := apiConfig{}
+			cfg := apiConfig{jwtSecret: "test-secret"}
 
 			cfg.handlerChirps(rec, req)
 
@@ -344,12 +337,13 @@ func TestHandlerChirpsRejectsInvalidInputWithoutDatabase(t *testing.T) {
 func TestHandlerChirpsDatabaseError(t *testing.T) {
 	userID := uuid.MustParse("d6b2797e-b0ee-45e6-985f-1c9a57aba969")
 	calls := 0
-	cfg := apiConfig{dbQueries: newChirpTestQueries(t, func(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	cfg := apiConfig{jwtSecret: "test-secret", dbQueries: newChirpTestQueries(t, func(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 		calls++
 		assertChirpTestInsert(t, query, args, "a **** chirp", userID)
 		return nil, errors.New("database unavailable: private connection details")
 	})}
-	req := httptest.NewRequest(http.MethodPost, "/api/chirps", strings.NewReader(chirpTestPayload(t, "a kerfuffle chirp", userID)))
+	req := httptest.NewRequest(http.MethodPost, "/api/chirps", strings.NewReader(chirpTestPayload(t, "a kerfuffle chirp")))
+	setChirpTestBearerToken(t, req, userID)
 	rec := httptest.NewRecorder()
 
 	cfg.handlerChirps(rec, req)
@@ -360,9 +354,40 @@ func TestHandlerChirpsDatabaseError(t *testing.T) {
 	assertChirpTestJSON(t, rec, http.StatusInternalServerError, map[string]any{"error": "Could not create chirp"})
 }
 
-func chirpTestPayload(t *testing.T, body string, userID uuid.UUID) string {
+func setChirpTestBearerToken(t *testing.T, req *http.Request, userID uuid.UUID) {
 	t.Helper()
-	payload, err := json.Marshal(map[string]string{"body": body, "user_id": userID.String()})
+	token, err := auth.MakeJWT(userID, "test-secret", time.Hour)
+	if err != nil {
+		t.Fatalf("MakeJWT() error = %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+}
+
+func TestHandlerChirpsRejectsMissingOrInvalidToken(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		header string
+	}{
+		{name: "missing token"},
+		{name: "invalid token", header: "Bearer not-a-valid-token"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/chirps", strings.NewReader(`{"body":"hello"}`))
+			if tt.header != "" {
+				req.Header.Set("Authorization", tt.header)
+			}
+			rec := httptest.NewRecorder()
+
+			(&apiConfig{jwtSecret: "test-secret"}).handlerChirps(rec, req)
+
+			assertChirpTestJSON(t, rec, http.StatusUnauthorized, map[string]any{"error": "Unauthorized"})
+		})
+	}
+}
+
+func chirpTestPayload(t *testing.T, body string) string {
+	t.Helper()
+	payload, err := json.Marshal(map[string]string{"body": body})
 	if err != nil {
 		t.Fatal(err)
 	}

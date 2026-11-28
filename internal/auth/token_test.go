@@ -1,11 +1,45 @@
 package auth
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+func TestGetBearerToken(t *testing.T) {
+	tests := []struct {
+		name          string
+		authorization string
+		want          string
+		wantErr       bool
+	}{
+		{name: "bearer token", authorization: "Bearer token-value", want: "token-value"},
+		{name: "trim surrounding whitespace", authorization: "  Bearer   token-value  ", want: "token-value"},
+		{name: "case-insensitive scheme", authorization: "bearer token-value", want: "token-value"},
+		{name: "missing header", wantErr: true},
+		{name: "wrong scheme", authorization: "Basic token-value", wantErr: true},
+		{name: "missing token", authorization: "Bearer", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			headers := make(http.Header)
+			if tt.authorization != "" {
+				headers.Set("Authorization", tt.authorization)
+			}
+
+			got, err := GetBearerToken(headers)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("GetBearerToken() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil && got != tt.want {
+				t.Errorf("GetBearerToken() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestMakeJWTAndValidateJWT(t *testing.T) {
 	userID := uuid.New()
