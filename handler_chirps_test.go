@@ -282,6 +282,126 @@ func TestHandlerGetChirpDatabaseError(t *testing.T) {
 	assertChirpTestJSON(t, rec, http.StatusInternalServerError, map[string]any{"error": "Could not retrieve chirp"})
 }
 
+func TestHandlerDeleteChirp(t *testing.T) {
+	chirpID := uuid.MustParse("924b38f4-ec39-43d1-884d-7900813888ee")
+	userID := uuid.MustParse("d6b2797e-b0ee-45e6-985f-1c9a57aba969")
+	createdAt := time.Date(2026, time.January, 2, 3, 4, 5, 123456000, time.UTC)
+	updatedAt := createdAt.Add(time.Minute)
+	req := httptest.NewRequest(http.MethodDelete, "/api/chirps/"+chirpID.String(), nil)
+	req.SetPathValue("chirpID", chirpID.String())
+	setChirpTestBearerToken(t, req, userID)
+	calls := 0
+	cfg := apiConfig{jwtSecret: "test-secret", dbQueries: newChirpTestQueries(t, func(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+		calls++
+		if ctx != req.Context() {
+			t.Error("database query did not receive the request context")
+		}
+		values := []driver.Value{chirpID.String(), createdAt, updatedAt, "a chirp", userID.String()}
+		normalized := strings.Join(strings.Fields(strings.ToLower(query)), " ")
+		if strings.Contains(normalized, "delete from chirps") {
+			if len(args) != 2 {
+				t.Fatalf("delete query arguments = %v, want chirp and user IDs", args)
+			}
+			if args[0].Value != chirpID.String() || args[1].Value != userID.String() {
+				t.Errorf("delete query arguments = %v, want chirp ID %q and owner ID %q", args, chirpID, userID)
+			}
+			return &chirpTestRows{values: values}, nil
+		}
+		assertChirpTestSelectByID(t, query, args, chirpID)
+		return &chirpTestRows{values: values}, nil
+	})}
+	rec := httptest.NewRecorder()
+
+	cfg.handlerDeleteChirp(rec, req)
+
+	if calls != 2 {
+		t.Errorf("database query calls = %d, want lookup and delete", calls)
+	}
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d; response = %s", rec.Code, http.StatusNoContent, rec.Body.String())
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("response body = %q, want empty body", rec.Body.String())
+	}
+}
+
+func TestHandlerDeleteChirpNotFound(t *testing.T) {
+	chirpID := uuid.MustParse("924b38f4-ec39-43d1-884d-7900813888ee")
+	userID := uuid.MustParse("d6b2797e-b0ee-45e6-985f-1c9a57aba969")
+	req := httptest.NewRequest(http.MethodDelete, "/api/chirps/"+chirpID.String(), nil)
+	req.SetPathValue("chirpID", chirpID.String())
+	setChirpTestBearerToken(t, req, userID)
+	cfg := apiConfig{jwtSecret: "test-secret", dbQueries: newChirpTestQueries(t, func(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+		assertChirpTestSelectByID(t, query, args, chirpID)
+		return &chirpTestRows{}, nil
+	})}
+	rec := httptest.NewRecorder()
+
+	cfg.handlerDeleteChirp(rec, req)
+
+	assertChirpTestJSON(t, rec, http.StatusNotFound, map[string]any{"error": "Chirp not found"})
+}
+
+func TestHandlerDeleteChirpForbiddenForNonOwner(t *testing.T) {
+	chirpID := uuid.MustParse("924b38f4-ec39-43d1-884d-7900813888ee")
+	userID := uuid.MustParse("d6b2797e-b0ee-45e6-985f-1c9a57aba969")
+	ownerID := uuid.MustParse("e4b1e4df-03f1-4739-a408-ebd135122d23")
+	createdAt := time.Date(2026, time.January, 2, 3, 4, 5, 123456000, time.UTC)
+	req := httptest.NewRequest(http.MethodDelete, "/api/chirps/"+chirpID.String(), nil)
+	req.SetPathValue("chirpID", chirpID.String())
+	setChirpTestBearerToken(t, req, userID)
+	calls := 0
+	cfg := apiConfig{jwtSecret: "test-secret", dbQueries: newChirpTestQueries(t, func(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+		calls++
+		assertChirpTestSelectByID(t, query, args, chirpID)
+		return &chirpTestRows{values: []driver.Value{chirpID.String(), createdAt, createdAt, "someone else's chirp", ownerID.String()}}, nil
+	})}
+	rec := httptest.NewRecorder()
+
+	cfg.handlerDeleteChirp(rec, req)
+
+	if calls != 1 {
+		t.Errorf("database query calls = %d, want lookup only", calls)
+	}
+	assertChirpTestJSON(t, rec, http.StatusForbidden, map[string]any{"error": "Forbidden"})
+}
+
+func TestHandlerDeleteChirpRejectsMissingOrInvalidToken(t *testing.T) {
+	chirpID := uuid.MustParse("924b38f4-ec39-43d1-884d-7900813888ee")
+	for _, tt := range []struct {
+		name   string
+		header string
+	}{
+		{name: "missing token"},
+		{name: "invalid token", header: "Bearer not-a-valid-token"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodDelete, "/api/chirps/"+chirpID.String(), nil)
+			req.SetPathValue("chirpID", chirpID.String())
+			if tt.header != "" {
+				req.Header.Set("Authorization", tt.header)
+			}
+			rec := httptest.NewRecorder()
+
+			(&apiConfig{jwtSecret: "test-secret"}).handlerDeleteChirp(rec, req)
+
+			assertChirpTestJSON(t, rec, http.StatusUnauthorized, map[string]any{"error": "Unauthorized"})
+		})
+	}
+}
+
+func TestHandlerDeleteChirpInvalidID(t *testing.T) {
+	userID := uuid.MustParse("d6b2797e-b0ee-45e6-985f-1c9a57aba969")
+	req := httptest.NewRequest(http.MethodDelete, "/api/chirps/not-a-uuid", nil)
+	req.SetPathValue("chirpID", "not-a-uuid")
+	setChirpTestBearerToken(t, req, userID)
+	rec := httptest.NewRecorder()
+
+	(&apiConfig{jwtSecret: "test-secret"}).handlerDeleteChirp(rec, req)
+
+	assertChirpTestJSON(t, rec, http.StatusNotFound, map[string]any{"error": "Chirp not found"})
+}
+
 func TestHandlerChirpsRejectsInvalidInputWithoutDatabase(t *testing.T) {
 	userID := uuid.MustParse("d6b2797e-b0ee-45e6-985f-1c9a57aba969")
 	tests := []struct {

@@ -14,3 +14,8 @@ ORDER BY created_at ASC;
 SELECT id, created_at, updated_at, body, user_id
 FROM chirps
 WHERE id = $1;
+
+-- name: DeleteChirp :one
+DELETE FROM chirps
+WHERE id = $1 AND user_id = $2
+RETURNING id, created_at, updated_at, body, user_id;
