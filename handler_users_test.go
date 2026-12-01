@@ -54,7 +54,7 @@ func TestHandlerUsersCreate(t *testing.T) {
 		if matches, err := auth.CheckPasswordHash(password, hashedPassword); err != nil || !matches {
 			t.Errorf("stored password hash check = (%v, %v), want (true, nil)", matches, err)
 		}
-		return &userTestRows{values: []driver.Value{userID.String(), createdAt, updatedAt, email, hashedPassword}}, nil
+		return &userTestRows{values: []driver.Value{userID.String(), createdAt, updatedAt, email, hashedPassword, false}}, nil
 	})}
 	rec := httptest.NewRecorder()
 
@@ -64,10 +64,11 @@ func TestHandlerUsersCreate(t *testing.T) {
 		t.Errorf("database query calls = %d, want 1", calls)
 	}
 	assertUserTestJSON(t, rec, http.StatusCreated, map[string]any{
-		"id":         userID.String(),
-		"created_at": createdAt.Format(time.RFC3339Nano),
-		"updated_at": updatedAt.Format(time.RFC3339Nano),
-		"email":      email,
+		"id":            userID.String(),
+		"created_at":    createdAt.Format(time.RFC3339Nano),
+		"updated_at":    updatedAt.Format(time.RFC3339Nano),
+		"email":         email,
+		"is_chirpy_red": false,
 	})
 }
 
@@ -150,7 +151,7 @@ func TestHandlerUpdateUser(t *testing.T) {
 		if matches, err := auth.CheckPasswordHash(password, hashedPassword); err != nil || !matches {
 			t.Errorf("stored password hash check = (%v, %v), want (true, nil)", matches, err)
 		}
-		return &userTestRows{values: []driver.Value{userID.String(), createdAt, updatedAt, email, hashedPassword}}, nil
+		return &userTestRows{values: []driver.Value{userID.String(), createdAt, updatedAt, email, hashedPassword, false}}, nil
 	})}
 	rec := httptest.NewRecorder()
 
@@ -160,10 +161,11 @@ func TestHandlerUpdateUser(t *testing.T) {
 		t.Errorf("database query calls = %d, want 1", calls)
 	}
 	assertUserTestJSON(t, rec, http.StatusOK, map[string]any{
-		"id":         userID.String(),
-		"created_at": createdAt.Format(time.RFC3339Nano),
-		"updated_at": updatedAt.Format(time.RFC3339Nano),
-		"email":      email,
+		"id":            userID.String(),
+		"created_at":    createdAt.Format(time.RFC3339Nano),
+		"updated_at":    updatedAt.Format(time.RFC3339Nano),
+		"email":         email,
+		"is_chirpy_red": false,
 	})
 }
 
@@ -290,7 +292,7 @@ func (r *userTestRows) Columns() []string {
 	if r.columns != nil {
 		return r.columns
 	}
-	return []string{"id", "created_at", "updated_at", "email", "hashed_password"}
+	return []string{"id", "created_at", "updated_at", "email", "hashed_password", "is_chirpy_red"}
 }
 
 func (*userTestRows) Close() error { return nil }

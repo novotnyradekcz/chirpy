@@ -57,7 +57,7 @@ func TestHandlerLogin(t *testing.T) {
 			if len(args) != 1 || args[0].Value != email {
 				t.Errorf("query arguments = %v, want email %q", args, email)
 			}
-			return &userTestRows{values: []driver.Value{userID.String(), createdAt, updatedAt, email, hashedPassword}}, nil
+			return &userTestRows{values: []driver.Value{userID.String(), createdAt, updatedAt, email, hashedPassword, true}}, nil
 		})}
 		req := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"email":"user@example.com","password":"test password"}`))
 		rec := httptest.NewRecorder()
@@ -75,13 +75,14 @@ func TestHandlerLogin(t *testing.T) {
 			CreatedAt    time.Time `json:"created_at"`
 			UpdatedAt    time.Time `json:"updated_at"`
 			Email        string    `json:"email"`
+			IsChirpyRed  bool      `json:"is_chirpy_red"`
 			Token        string    `json:"token"`
 			RefreshToken string    `json:"refresh_token"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatalf("decode login response: %v", err)
 		}
-		if got.ID != userID || !got.CreatedAt.Equal(createdAt) || !got.UpdatedAt.Equal(updatedAt) || got.Email != email {
+		if got.ID != userID || !got.CreatedAt.Equal(createdAt) || !got.UpdatedAt.Equal(updatedAt) || got.Email != email || !got.IsChirpyRed {
 			t.Errorf("login response user = %+v, want ID %v and email %q", got, userID, email)
 		}
 		if got.Token == "" {
@@ -120,7 +121,7 @@ func TestHandlerLogin(t *testing.T) {
 				if tt.queryErr != nil {
 					return nil, tt.queryErr
 				}
-				return &userTestRows{values: []driver.Value{userID.String(), createdAt, updatedAt, email, tt.storedHash}}, nil
+				return &userTestRows{values: []driver.Value{userID.String(), createdAt, updatedAt, email, tt.storedHash, false}}, nil
 			})}
 			req := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"email":"user@example.com","password":"`+tt.requestPass+`"}`))
 			rec := httptest.NewRecorder()
