@@ -2,7 +2,7 @@
 
 Chirpy is a small Go HTTP API for creating and managing short posts (“chirps”). It uses PostgreSQL for users, chirps, and refresh tokens, and includes JWT-based authentication and a Polka webhook for Chirpy Red upgrades.
 
-> **Course project:** Chirpy was created as part of a course on [boot.dev](https://boot.dev). Chirpy is not a real product, and Polka is not a real service or product either.
+> **Course project:** Chirpy was created as part of a [course](https://www.boot.dev/courses/learn-http-servers-golang) on [boot.dev](https://boot.dev). Chirpy is not a real product, and Polka is not a real service or product either.
 
 ## Requirements
 
