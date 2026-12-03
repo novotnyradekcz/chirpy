@@ -10,6 +10,12 @@ SELECT id, created_at, updated_at, body, user_id
 FROM chirps
 ORDER BY created_at ASC;
 
+-- name: GetChirpsByAuthorID :many
+SELECT id, created_at, updated_at, body, user_id
+FROM chirps
+WHERE user_id = $1
+ORDER BY created_at ASC;
+
 -- name: GetChirp :one
 SELECT id, created_at, updated_at, body, user_id
 FROM chirps

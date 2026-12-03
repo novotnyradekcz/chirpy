@@ -96,7 +96,22 @@ func (cfg *apiConfig) handlerGetChirp(w http.ResponseWriter, r *http.Request) {
 }
 
 func (cfg *apiConfig) handlerGetChirps(w http.ResponseWriter, r *http.Request) {
-	chirps, err := cfg.dbQueries.GetChirps(r.Context())
+	var chirps []database.Chirp
+	var err error
+	if authorIDs, provided := r.URL.Query()["author_id"]; provided {
+		if len(authorIDs) != 1 {
+			respondWithError(w, http.StatusBadRequest, "Invalid author ID", nil)
+			return
+		}
+		authorID, parseErr := uuid.Parse(authorIDs[0])
+		if parseErr != nil {
+			respondWithError(w, http.StatusBadRequest, "Invalid author ID", nil)
+			return
+		}
+		chirps, err = cfg.dbQueries.GetChirpsByAuthorID(r.Context(), authorID)
+	} else {
+		chirps, err = cfg.dbQueries.GetChirps(r.Context())
+	}
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, "Could not retrieve chirps", err)
 		return

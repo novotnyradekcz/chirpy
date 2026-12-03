@@ -194,6 +194,63 @@ func TestHandlerGetChirps(t *testing.T) {
 	}
 }
 
+func TestHandlerGetChirpsByAuthorID(t *testing.T) {
+	authorID := uuid.MustParse("d6b2797e-b0ee-45e6-985f-1c9a57aba969")
+	chirp := database.Chirp{
+		ID:        uuid.MustParse("924b38f4-ec39-43d1-884d-7900813888ee"),
+		CreatedAt: time.Date(2026, time.January, 2, 3, 4, 5, 123456000, time.UTC),
+		UpdatedAt: time.Date(2026, time.January, 2, 3, 5, 5, 123456000, time.UTC),
+		Body:      "author chirp",
+		UserID:    authorID,
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/chirps?author_id="+authorID.String(), nil)
+	cfg := apiConfig{dbQueries: newChirpTestQueries(t, func(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+		normalized := strings.Join(strings.Fields(strings.ToLower(query)), " ")
+		if !strings.Contains(normalized, "where user_id = $1") {
+			t.Errorf("query does not filter by author ID: %q", query)
+		}
+		if !strings.Contains(normalized, "order by created_at asc") {
+			t.Errorf("query does not order chirps by created_at ascending: %q", query)
+		}
+		if len(args) != 1 || args[0].Ordinal != 1 || args[0].Value != authorID.String() {
+			t.Errorf("query arguments = %v, want author ID %q", args, authorID)
+		}
+		return &chirpTestRows{rows: [][]driver.Value{{chirp.ID.String(), chirp.CreatedAt, chirp.UpdatedAt, chirp.Body, chirp.UserID.String()}}}, nil
+	})}
+	rec := httptest.NewRecorder()
+
+	cfg.handlerGetChirps(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; response = %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	var got []Chirp
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode response: %v; response = %s", err, rec.Body.String())
+	}
+	want := []Chirp{{ID: chirp.ID, CreatedAt: chirp.CreatedAt, UpdatedAt: chirp.UpdatedAt, Body: chirp.Body, UserID: chirp.UserID}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("response = %#v, want %#v", got, want)
+	}
+}
+
+func TestHandlerGetChirpsRejectsInvalidAuthorID(t *testing.T) {
+	called := false
+	cfg := apiConfig{dbQueries: newChirpTestQueries(t, func(_ context.Context, _ string, _ []driver.NamedValue) (driver.Rows, error) {
+		called = true
+		return &chirpTestRows{}, nil
+	})}
+	req := httptest.NewRequest(http.MethodGet, "/api/chirps?author_id=not-a-uuid", nil)
+	rec := httptest.NewRecorder()
+
+	cfg.handlerGetChirps(rec, req)
+
+	assertChirpTestJSON(t, rec, http.StatusBadRequest, map[string]any{"error": "Invalid author ID"})
+	if called {
+		t.Error("database was queried for an invalid author ID")
+	}
+}
+
 func TestHandlerGetChirp(t *testing.T) {
 	chirpID := uuid.MustParse("924b38f4-ec39-43d1-884d-7900813888ee")
 	userID := uuid.MustParse("d6b2797e-b0ee-45e6-985f-1c9a57aba969")
