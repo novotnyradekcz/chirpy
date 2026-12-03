@@ -7,9 +7,16 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+	"github.com/novotnyradekcz/chirpy/internal/auth"
 )
 
 func (cfg *apiConfig) handlerPolkaWebhook(w http.ResponseWriter, r *http.Request) {
+	apiKey, err := auth.GetAPIKey(r.Header)
+	if err != nil || apiKey != cfg.polkaKey {
+		respondWithError(w, http.StatusUnauthorized, "Unauthorized", nil)
+		return
+	}
+
 	type webhookRequest struct {
 		Event string `json:"event"`
 		Data  struct {

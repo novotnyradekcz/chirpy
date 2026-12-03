@@ -56,6 +56,40 @@ func TestGetBearerToken(t *testing.T) {
 	}
 }
 
+func TestGetAPIKey(t *testing.T) {
+	tests := []struct {
+		name          string
+		authorization string
+		want          string
+		wantErr       bool
+	}{
+		{name: "api key", authorization: "ApiKey key-value", want: "key-value"},
+		{name: "trim surrounding whitespace", authorization: "  ApiKey   key-value  ", want: "key-value"},
+		{name: "case-insensitive scheme", authorization: "apikey key-value", want: "key-value"},
+		{name: "missing header", wantErr: true},
+		{name: "wrong scheme", authorization: "Bearer key-value", wantErr: true},
+		{name: "missing key", authorization: "ApiKey", wantErr: true},
+		{name: "extra fields", authorization: "ApiKey key-value extra", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			headers := make(http.Header)
+			if tt.authorization != "" {
+				headers.Set("Authorization", tt.authorization)
+			}
+
+			got, err := GetAPIKey(headers)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("GetAPIKey() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil && got != tt.want {
+				t.Errorf("GetAPIKey() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestMakeJWTAndValidateJWT(t *testing.T) {
 	userID := uuid.New()
 	const secret = "test-secret"
