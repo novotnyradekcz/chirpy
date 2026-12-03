@@ -130,18 +130,31 @@ func TestHandlerGetChirps(t *testing.T) {
 
 	tests := []struct {
 		name string
+		sort string
 		rows [][]driver.Value
 		want []Chirp
 	}{
 		{
-			name: "returns chirps in query order",
+			name: "returns chirps in ascending order by default",
+			rows: [][]driver.Value{
+				{chirps[1].ID.String(), chirps[1].CreatedAt, chirps[1].UpdatedAt, chirps[1].Body, chirps[1].UserID.String()},
+				{chirps[0].ID.String(), chirps[0].CreatedAt, chirps[0].UpdatedAt, chirps[0].Body, chirps[0].UserID.String()},
+			},
+			want: []Chirp{
+				{ID: chirps[0].ID, CreatedAt: chirps[0].CreatedAt, UpdatedAt: chirps[0].UpdatedAt, Body: chirps[0].Body, UserID: chirps[0].UserID},
+				{ID: chirps[1].ID, CreatedAt: chirps[1].CreatedAt, UpdatedAt: chirps[1].UpdatedAt, Body: chirps[1].Body, UserID: chirps[1].UserID},
+			},
+		},
+		{
+			name: "returns chirps in descending order when requested",
+			sort: "desc",
 			rows: [][]driver.Value{
 				{chirps[0].ID.String(), chirps[0].CreatedAt, chirps[0].UpdatedAt, chirps[0].Body, chirps[0].UserID.String()},
 				{chirps[1].ID.String(), chirps[1].CreatedAt, chirps[1].UpdatedAt, chirps[1].Body, chirps[1].UserID.String()},
 			},
 			want: []Chirp{
-				{ID: chirps[0].ID, CreatedAt: chirps[0].CreatedAt, UpdatedAt: chirps[0].UpdatedAt, Body: chirps[0].Body, UserID: chirps[0].UserID},
 				{ID: chirps[1].ID, CreatedAt: chirps[1].CreatedAt, UpdatedAt: chirps[1].UpdatedAt, Body: chirps[1].Body, UserID: chirps[1].UserID},
+				{ID: chirps[0].ID, CreatedAt: chirps[0].CreatedAt, UpdatedAt: chirps[0].UpdatedAt, Body: chirps[0].Body, UserID: chirps[0].UserID},
 			},
 		},
 		{
@@ -153,7 +166,11 @@ func TestHandlerGetChirps(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/chirps", nil)
+			path := "/api/chirps"
+			if tt.sort != "" {
+				path += "?sort=" + tt.sort
+			}
+			req := httptest.NewRequest(http.MethodGet, path, nil)
 			type contextKey struct{}
 			req = req.WithContext(context.WithValue(req.Context(), contextKey{}, "request context"))
 			calls := 0
@@ -191,6 +208,23 @@ func TestHandlerGetChirps(t *testing.T) {
 				t.Errorf("response = %#v, want %#v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestHandlerGetChirpsRejectsInvalidSort(t *testing.T) {
+	called := false
+	cfg := apiConfig{dbQueries: newChirpTestQueries(t, func(_ context.Context, _ string, _ []driver.NamedValue) (driver.Rows, error) {
+		called = true
+		return &chirpTestRows{}, nil
+	})}
+	req := httptest.NewRequest(http.MethodGet, "/api/chirps?sort=random", nil)
+	rec := httptest.NewRecorder()
+
+	cfg.handlerGetChirps(rec, req)
+
+	assertChirpTestJSON(t, rec, http.StatusBadRequest, map[string]any{"error": "Invalid sort order"})
+	if called {
+		t.Error("database was queried for an invalid sort order")
 	}
 }
 
